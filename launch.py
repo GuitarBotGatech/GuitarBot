@@ -4,7 +4,8 @@
 import argparse
 
 from tuning.gen_tune_h import tune_h_is_current
-from web.server import main as server_main
+from web.live.server import main as live_main
+from web.player.server import main as player_main
 
 
 def main() -> None:
@@ -30,6 +31,12 @@ def main() -> None:
         help="Record the AudioBox while a song is sent to the robot",
     )
     parser.add_argument("--port", type=int, default=8000, help="HTTP port")
+    parser.add_argument(
+        "--ui",
+        choices=("player", "live"),
+        default="player",
+        help="Which web UI to serve (default: player)",
+    )
     args = parser.parse_args()
 
     if not tune_h_is_current():
@@ -48,7 +55,8 @@ def main() -> None:
         argv.append("--dry-run")
     if args.record_audio:
         argv.append("--record-audio")
-    server_main(argv)
+    main = live_main if args.ui == "live" else player_main
+    main(argv)
 
 
 if __name__ == "__main__":

@@ -126,12 +126,18 @@ class PlaybackSession:
     def release(self) -> None:
         self.busy_lock.release()
 
-    def plan_arrangement(self, song_dict, parser: GuitarBotParser | None = None) -> np.ndarray:
+    def plan_arrangement(
+        self,
+        song_dict,
+        parser: GuitarBotParser | None = None,
+        *,
+        release_at_end: bool = True,
+    ) -> np.ndarray:
         tu.graph = False
         active_parser = parser if parser is not None else self.parser
         active_parser.graph = False
         plucks, mutes = _robot_payloads(song_dict, self.config)
-        traj = active_parser.parseAll(plucks, mutes)
+        traj = active_parser.parseAll(plucks, mutes, release_at_end=release_at_end)
         if traj.size == 0:
             raise ValueError("planner returned an empty trajectory")
         if traj.ndim != 2 or traj.shape[1] != NUM_MOTORS:
@@ -140,8 +146,15 @@ class PlaybackSession:
         active_parser.initial_point = self.last_position.tolist()
         return traj
 
-    def play_arrangement(self, song_dict, *, send, parser: GuitarBotParser | None = None) -> np.ndarray:
-        traj = self.plan_arrangement(song_dict, parser=parser)
+    def play_arrangement(
+        self,
+        song_dict,
+        *,
+        send,
+        parser: GuitarBotParser | None = None,
+        release_at_end: bool = True,
+    ) -> np.ndarray:
+        traj = self.plan_arrangement(song_dict, parser=parser, release_at_end=release_at_end)
         if send:
             send_trajectory(traj, telemetry_label="play")
         return traj
@@ -168,9 +181,18 @@ def get_session() -> PlaybackSession:
             _default_session = PlaybackSession()
         return _default_session
 
-def play_arrangement(song_dict, *, send, parser: GuitarBotParser | None = None, session: PlaybackSession | None = None) -> np.ndarray:
+def play_arrangement(
+    song_dict,
+    *,
+    send,
+    parser: GuitarBotParser | None = None,
+    session: PlaybackSession | None = None,
+    release_at_end: bool = True,
+) -> np.ndarray:
     active = session if session is not None else get_session()
-    return active.play_arrangement(song_dict, send=send, parser=parser)
+    return active.play_arrangement(
+        song_dict, send=send, parser=parser, release_at_end=release_at_end
+    )
 
 def reset(*, current_position=None, send=True, session: PlaybackSession | None = None) -> np.ndarray:
     active = session if session is not None else get_session()

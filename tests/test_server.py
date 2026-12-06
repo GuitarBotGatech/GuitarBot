@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from control.playback import NUM_MOTORS, PlaybackSession
-from web.server import create_app
+from web.player.server import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
 SMOKE = ROOT / "Docs" / "song-format" / "smoke_on_the_water.json"

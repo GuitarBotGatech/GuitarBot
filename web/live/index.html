@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GuitarBot Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;700&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+  <div class="shell">
+    <div class="logo">GUITAR<em>BOT</em> live</div>
+    <div class="chord" id="chord">—</div>
+    <div class="root" id="root"></div>
+    <div class="beats" id="beats">
+      <div class="beat down" data-beat="0"></div>
+      <div class="beat" data-beat="1"></div>
+      <div class="beat" data-beat="2"></div>
+      <div class="beat" data-beat="3"></div>
+    </div>
+    <div class="controls">
+      <label class="bpm">BPM
+        <input type="number" id="bpm" value="60" min="20" max="300" step="1">
+      </label>
+      <button class="play" id="btn-start" type="button">Start</button>
+      <button class="stop" id="btn-stop" type="button" disabled>Stop</button>
+      <button class="reset" id="btn-reset" type="button">Reset</button>
+    </div>
+    <p class="warn" id="warn" hidden>At this tempo the fret change for the next measure overlaps the notes still being sent. Keep BPM at 80 or slower.</p>
+    <div class="status" id="status">starting</div>
+  </div>
+<script src="live.js"></script>
+</body>
+</html>

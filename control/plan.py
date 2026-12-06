@@ -12,7 +12,7 @@ class GuitarBotParser:
         self.initial_point = initial_point
         self.graph = graph
 
-    def parseAll(self, pluck, mutes=None):
+    def parseAll(self, pluck, mutes=None, *, release_at_end: bool = True):
         """
         Build a complete motor trajectory from planner pluck rows.
 
@@ -22,6 +22,9 @@ class GuitarBotParser:
                 ``string_index`` inserted before timestamp).
             mutes: ``Mute`` actions for strings a chord damps. A mute is
                 written only when that finger is not already playing a note.
+            release_at_end: When True (default), lift every presser after the
+                last note. When False, keep fretted notes held and only release
+                strings that are not used in this arrangement.
         """
         # 1. Assign every pluck to a string
         picker_motor_positions, slide_toggles = self.parsePlucks(pluck)
@@ -31,11 +34,20 @@ class GuitarBotParser:
         # 2. Interpolate (RH first — also emits the LH prep event for each pluck)
         pick_array, lh_pick_pos = self.interpPick(picker_motor_positions, slide_toggles, self.initial_point)
 
-        # Lift every presser a second after the last note so no finger holds torque after the song.
-        song_end = max((timestamp + event[3] for event, timestamp in picker_motor_positions), default=0.0)
         prep_time = float(tu.LH_PREP_TIME_BEFORE_PICK)
-        release_start = song_end + 1.0 - prep_time
-        lh_pick_pos += [[string, -1, 0, release_start, prep_time] for string in range(len(tu.STRING_MIDI_RANGES))]
+        if release_at_end:
+            # Lift every presser a second after the last note so no finger holds torque after the song.
+            song_end = max((timestamp + event[3] for event, timestamp in picker_motor_positions), default=0.0)
+            release_start = song_end + 1.0 - prep_time
+            lh_pick_pos += [[string, -1, 0, release_start, prep_time] for string in range(len(tu.STRING_MIDI_RANGES))]
+        else:
+            # Keep the played string held; clear leftover frets from a previous held phrase.
+            used = {int(event[0]) for event, _timestamp in picker_motor_positions}
+            lh_pick_pos += [
+                [string, -1, 0, 0.0, prep_time]
+                for string in range(len(tu.STRING_MIDI_RANGES))
+                if string not in used
+            ]
 
         lh_array = self.lh_interpolate(lh_pick_pos, self.initial_point, mutes=mutes)
 
