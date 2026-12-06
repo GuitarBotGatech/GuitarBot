@@ -3,6 +3,7 @@
 
 import argparse
 
+from tuning.gen_tune_h import tune_h_is_current
 from web.server import main as server_main
 
 
@@ -30,6 +31,13 @@ def main() -> None:
     )
     parser.add_argument("--port", type=int, default=8000, help="HTTP port")
     args = parser.parse_args()
+
+    if not tune_h_is_current():
+        print(
+            "WARNING: tuning/tune.py does not match the firmware's tune.h. The pluckers "
+            "will not play what tune.py says. Run `python -m tuning.tune`, then reflash "
+            "the OpenCR."
+        )
 
     argv = ["--port", str(args.port)]
     if args.config:

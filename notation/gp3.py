@@ -241,7 +241,7 @@ def _emit_beat(guitarpro, track, beat, local, cursor, feel, seconds, bpm, slide_
     # Grace notes sit just before the chord they decorate, on the same string.
     for note in notes:
         grace = note.effect.grace
-        if grace is None:
+        if grace is None or grace.isDead:
             continue
         grace_ticks = int(grace.durationTime)
         grace_local = _grace_local(local, grace_ticks, bool(grace.isOnBeat), cursor)
@@ -266,7 +266,8 @@ def _emit_beat(guitarpro, track, beat, local, cursor, feel, seconds, bpm, slide_
         )
 
     for note in notes:
-        if note.type == guitarpro.NoteType.rest:
+        # A dead note is a muted scratch; plucking it would sound the open string.
+        if note.type in (guitarpro.NoteType.rest, guitarpro.NoteType.dead):
             continue
         is_tie = note.type == guitarpro.NoteType.tie
         slides = {slide.name for slide in note.effect.slides}
@@ -610,7 +611,7 @@ def _track_score(track) -> int:
         for voice in measure.voices:
             for beat in voice.beats:
                 for note in beat.notes:
-                    if note.type == guitarpro.NoteType.tie:
+                    if note.type in (guitarpro.NoteType.tie, guitarpro.NoteType.dead):
                         continue
                     open_midi = int(track.strings[note.string - 1].value)
                     midi = open_midi + int(note.value) + capo

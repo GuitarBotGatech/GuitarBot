@@ -121,13 +121,23 @@ PRESSER_CAL_SLIDER_TICKS = [
 # Key is the motor ID.
 
 PICKER_MOTOR_INFO = {
-    0: {'down_pluck_mm': -0.7, 'up_pluck_mm': -4, 'resolution': 1024}, # E
+    0: {'down_pluck_mm': -0.91, 'up_pluck_mm': -4.03, 'resolution': 1024}, # E
     1: {'down_pluck_mm': 0.6, 'up_pluck_mm': 4.2, 'resolution': 2048}, # A
     2: {'down_pluck_mm': -0.7, 'up_pluck_mm': -3.6, 'resolution': 2048}, # D
     3: {'down_pluck_mm': 0.95, 'up_pluck_mm': 4.3, 'resolution': 1024}, # G
-    4: {'down_pluck_mm': -1.2, 'up_pluck_mm':-4.5, 'resolution': 2048}, # B
+    4: {'down_pluck_mm': -2.31, 'up_pluck_mm': -5.01, 'resolution': 2048}, # B
     5: {'down_pluck_mm': 1.1, 'up_pluck_mm': 4, 'resolution': 2048} # E
 }
+
+# Plucker homing (runs at boot in firmware).
+# Each plucker sweeps slowly across its open string, and the two points where the pick
+# releases replace down_pluck_mm / up_pluck_mm for that boot.
+# A string whose measured down or up point is more than PICKER_HOMING_MAX_DEVIATION_MM
+# from the values above ignores the measurement and plays the values above.
+PICKER_HOMING_MAX_DEVIATION_MM = 1.0
+
+# Per string, same order as PICKER_MOTOR_INFO. False always plays the values above.
+PICKER_HOMING_ENABLED = [True, True, True, True, True, True]
 
 # Logical string index → RH trajectory / CAN column index.
 # After reassembly, B (4) and high-e (5) keep correct mounts but swapped node IDs
@@ -202,6 +212,10 @@ START_STATE_PICK = [
 ]
 START_STATE_PICK_DOWN = [
     PICKER_MOTOR_INFO[PICKER_LOGICAL_TO_PHYSICAL[i]]['down_pluck_mm']
+    for i in range(6)
+]
+PICK_HOMING_ENABLED = [
+    PICKER_HOMING_ENABLED[PICKER_LOGICAL_TO_PHYSICAL[i]]
     for i in range(6)
 ]
 

@@ -56,23 +56,16 @@ def _array_dims(val: Any) -> str:
     return dims
 
 
-def generate_tune_h(
-    tune_py_path: Path | str = DEFAULT_TUNE_PY,
-    header_out_path: Path | str = DEFAULT_HEADER_OUT,
-) -> Path:
-    """Generate the C header from tune.py variables and write it to disk.
-
-    Returns the output path.
-    """
-    tune_py_path = Path(tune_py_path)
-    header_out_path = Path(header_out_path)
-
-    mod = _load_module_from_path(tune_py_path)
+def render_tune_h(tune_py_path: Path | str = DEFAULT_TUNE_PY) -> str:
+    """Return the C header text for the tune.py variables."""
+    mod = _load_module_from_path(Path(tune_py_path))
 
     # Map header names -> (python var name, c type, is_array)
     mapping = {
         "start_state_PICK": ("START_STATE_PICK", "float", True),
         "start_state_PICK_DOWN": ("START_STATE_PICK_DOWN", "float", True),
+        "pick_homing_enabled": ("PICK_HOMING_ENABLED", "int", True),
+        "pick_homing_max_deviation_mm": ("PICKER_HOMING_MAX_DEVIATION_MM", "float", False),
         "motor_id_PICK": ("MOTOR_ID_PICK", "int", True),
         "home_offset_SLIDE": ("HOME_OFFSET_SLIDE", "int", False),
         "home_offset_PRESS": ("HOME_OFFSET_PRESS", "int", False),
@@ -109,10 +102,30 @@ def generate_tune_h(
 
     lines.append("")
     lines.append("#endif // TUNE_H")
+    return "\n".join(lines) + "\n"
 
+
+def generate_tune_h(
+    tune_py_path: Path | str = DEFAULT_TUNE_PY,
+    header_out_path: Path | str = DEFAULT_HEADER_OUT,
+) -> Path:
+    """Generate the C header from tune.py variables and write it to disk.
+
+    Returns the output path.
+    """
+    header_out_path = Path(header_out_path)
     header_out_path.parent.mkdir(parents=True, exist_ok=True)
-    header_out_path.write_text("\n".join(lines) + "\n")
+    header_out_path.write_text(render_tune_h(tune_py_path))
     return header_out_path
+
+
+def tune_h_is_current(
+    tune_py_path: Path | str = DEFAULT_TUNE_PY,
+    header_path: Path | str = DEFAULT_HEADER_OUT,
+) -> bool:
+    """True when the header on disk matches what tune.py would generate now."""
+    header_path = Path(header_path)
+    return header_path.exists() and header_path.read_text() == render_tune_h(tune_py_path)
 
 
 if __name__ == "__main__":

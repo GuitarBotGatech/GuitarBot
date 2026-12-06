@@ -532,7 +532,8 @@ private:
     // two ticks, the way a presser's measured rest becomes encoder 0.
     // Thresholds are from the full-range SWEEP log: real plucks drop 270-530 mA and
     // fall to under ~65% of the prior sample; mid-stroke noise dips do not.
-    // A string that misses either side keeps the host targets unchanged.
+    // A string that misses either side, lands more than pick_homing_max_deviation_mm
+    // from the tune.py stroke, or has homing disabled keeps the host targets unchanged.
     int32_t m_pluckNear[NUM_PLUCKERS] = {};
     int32_t m_pluckFar[NUM_PLUCKERS] = {};
     bool m_pluckMapped[NUM_PLUCKERS] = {};
@@ -1160,8 +1161,9 @@ private:
         for (int k = 0; k < NUM_PRESSERS; ++k) m_striker[NUM_STRIKERS + 1 + k].holdTorque(torque);
     }
 
-    // Measures both open-string releases and, where both sides are found, makes
-    // playback use them. A miss leaves that plucker on the tune.py stroke.
+    // Measures both open-string releases and, where both sides are found close to
+    // the tune.py stroke, makes playback use them. Otherwise that plucker keeps the
+    // tune.py stroke.
     void homePluckers() {
         const int n = NUM_PLUCKERS;
         int sign[NUM_PLUCKERS];
@@ -1185,17 +1187,23 @@ private:
         for (int k = 0; k < n; ++k) sign[k] = -sign[k];
         movePluckersTo(home);
 
+        bool found[NUM_PLUCKERS] = {};
         for (int k = 0; k < n; ++k) {
-            if (nearTick[k] != 0 && farTick[k] != 0) {
-                m_pluckNear[k] = nearTick[k];
-                m_pluckFar[k] = farTick[k];
-                m_pluckMapped[k] = true;
-            }
+            found[k] = nearTick[k] != 0 && farTick[k] != 0;
+            if (!found[k]) continue;
+            float scale = mm_to_enc_conversion_factor / (float)m_striker[pluckerNode(k)].encoderResolution();
+            bool tooFar = fabs(nearTick[k] * scale - start_state_PICK_DOWN[k]) > pick_homing_max_deviation_mm
+                       || fabs(farTick[k] * scale - start_state_PICK[k]) > pick_homing_max_deviation_mm;
+            if (tooFar || !pick_homing_enabled[k]) continue;
+            m_pluckNear[k] = nearTick[k];
+            m_pluckFar[k] = farTick[k];
+            m_pluckMapped[k] = true;
         }
 
         // Logical string order, so this block pastes into PICKER_MOTOR_INFO.
         // B and high e are swapped on the CAN bus; the table below undoes that.
-        // A string that missed a side keeps its tune.py millimetres and is marked unchanged.
+        // A string not using its measurement keeps its tune.py millimetres; the
+        // trailing comment says why and, if it was measured, gives the measurement.
         const int physicalForLogical[NUM_PLUCKERS] = {0, 1, 2, 3, 5, 4};
         const char* name[NUM_PLUCKERS] = {"E", "A", "D", "G", "B", "E"};
         Serial.println("PICKER_MOTOR_INFO = {");
@@ -1215,7 +1223,15 @@ private:
             Serial.print(m_striker[node].encoderResolution());
             Serial.print("}, # ");
             Serial.print(name[logical]);
-            if (!m_pluckMapped[k]) Serial.print(" unchanged");
+            if (!found[k]) {
+                Serial.print(" unchanged, release not found");
+            } else if (!m_pluckMapped[k]) {
+                Serial.print(!pick_homing_enabled[k] ? " homing disabled" : " REJECTED, too far from tune.py");
+                Serial.print(", measured ");
+                Serial.print(nearTick[k] * scale, 2);
+                Serial.print(" / ");
+                Serial.print(farTick[k] * scale, 2);
+            }
             Serial.println();
         }
         Serial.println("}");

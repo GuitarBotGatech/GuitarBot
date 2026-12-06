@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from notation.events import SongArrangement
-from notation.gp3 import playback_measure_indices
+from notation.gp3 import compile_gp3, playback_measure_indices
 from tuning import tune as tu
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -128,3 +128,38 @@ def test_all_of_me_unfolds_the_volta_and_swings_eighths():
         frets[string] = fret
         free_at[string] = timestamp + duration if duration >= tu.TREMOLO_DURATION_THRESHOLD else timestamp
     assert len(arrangement.plucks) > 700
+
+
+def test_autumn_leaves_skips_dead_notes_and_plucks_quarter_notes(tmp_path):
+    pytest.importorskip("guitarpro")
+    from notation.Songs import autumn_leaves
+
+    path = autumn_leaves.build(tmp_path / "autumn_leaves.gp5")
+    compiled = compile_gp3(path)
+    assert compiled.skipped == 0
+    events = compiled.song["song"]["tracks"][0]["events"]
+
+    # Bar 2 at 120 bpm: a rest, a beat of dead notes, then the Am7 chord.
+    assert not any(abs(event["timestamp"] - 2.5) < 1e-6 for event in events)
+    chord = [event for event in events if abs(event["timestamp"] - 3.0) < 1e-6]
+    assert chord
+    assert all(event["duration_s"] < tu.TREMOLO_DURATION_THRESHOLD for event in chord)
+
+
+def test_autumn_leaves_plucks_legato_figures_as_one_note(tmp_path):
+    guitarpro = pytest.importorskip("guitarpro")
+    from notation.Songs import autumn_leaves
+
+    song = guitarpro.parse(str(autumn_leaves.build(tmp_path / "autumn_leaves.gp5")))
+    notes = [
+        note
+        for measure in song.tracks[0].measures
+        for beat in measure.voices[0].beats
+        for note in beat.notes
+    ]
+    assert not any(note.effect.hammer or note.effect.grace for note in notes)
+
+    # Bar 23 opens with a 7-8-7 turn on the G string: one pluck of 7, then rests.
+    first, second, third = song.tracks[0].measures[22].voices[0].beats[:3]
+    assert [(note.string, note.value) for note in first.notes] == [(3, 7)]
+    assert not second.notes and not third.notes
