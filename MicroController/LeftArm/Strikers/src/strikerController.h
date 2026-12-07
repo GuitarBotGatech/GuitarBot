@@ -529,13 +529,16 @@ private:
 
     // Plucker travel, measured once at boot. Encoder 0 is the hard stop from
     // startHome. m_pluckRange is the opposite stop, in ticks. 0 means that
-    // plucker never reached it.
+    // plucker never reached it. The sweep drops the drive current so a stalled
+    // picker cannot grind past the stop the way a 5 A position move would.
     int32_t m_pluckRange[NUM_PLUCKERS] = {};
-    static constexpr uint32_t PLUCK_RANGE_SPEED = 60; // rpm
+    static constexpr uint32_t PLUCK_RANGE_SPEED = 20; // rpm
     static constexpr int PLUCK_RANGE_TURNS = 3;
     static constexpr int PLUCK_RANGE_STALL_TICKS = 8;
-    static constexpr unsigned long PLUCK_RANGE_STALL_MS = 250;
-    static constexpr unsigned long PLUCK_RANGE_TIMEOUT_MS = 8000;
+    static constexpr unsigned long PLUCK_RANGE_STALL_MS = 200;
+    static constexpr unsigned long PLUCK_RANGE_TIMEOUT_MS = 12000;
+    static constexpr uint32_t PLUCK_RANGE_CURRENT_MA = 600;
+    static constexpr uint32_t PLUCK_PLAY_CURRENT_MA = 5000;
 
     // True after a press was accepted from home. Cleared on a lift, so the next
     // press waits until the cam is home again.
@@ -1029,6 +1032,13 @@ private:
 
         for (int k = 0; k < n; ++k) {
             int node = pluckerNode(k);
+            if (m_striker[node].setOutputCurrentLimit(PLUCK_RANGE_CURRENT_MA) != kNoError) {
+                LOG_ERROR("Plucker %i could not soften its current limit", node);
+            }
+        }
+
+        for (int k = 0; k < n; ++k) {
+            int node = pluckerNode(k);
             int res = m_striker[node].encoderResolution();
             m_pluckRange[k] = 0;
             minTravel[k] = res / 4;
@@ -1093,6 +1103,13 @@ private:
 
         int32_t home[NUM_PLUCKERS] = {};
         moveAndWait(pluckerNode(0), home, n, PLUCK_RANGE_SPEED);
+
+        for (int k = 0; k < n; ++k) {
+            int node = pluckerNode(k);
+            if (m_striker[node].setOutputCurrentLimit(PLUCK_PLAY_CURRENT_MA) != kNoError) {
+                LOG_ERROR("Plucker %i could not restore its current limit", node);
+            }
+        }
 
         Serial.println("Plucker travel (encoder 0 at the homing stop, opposite stop):");
         for (int k = 0; k < n; ++k) {

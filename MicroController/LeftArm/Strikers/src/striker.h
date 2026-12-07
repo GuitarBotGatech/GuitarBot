@@ -121,6 +121,11 @@ public:
         return true;
     }
 
+    // Peak current the drive may push, in mA. Used to soften hard-stop searches.
+    Error_t setOutputCurrentLimit(uint32_t currentLimitmA) {
+        return epos.setOutputCurrentLimit(currentLimitmA) == 0 ? kNoError : kSetValueError;
+    }
+
     bool readStatusWord(_WORD& stat) {
         return epos.readStatusWord(&stat) == 0;
     }

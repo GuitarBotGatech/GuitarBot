@@ -792,7 +792,8 @@ int Epos4::setOpMode(OpMode opMode, uint8_t uiInterpolationTime, int8_t iInterpo
 //            n = setHomingCurrentThreshold(300);
 //        }
         if(m_uiNodeID >= 13){//Picker
-            n = setHomingCurrentThreshold(500);
+            // Soft stop against the picker's mechanical end. Higher values grind the stop.
+            n = setHomingCurrentThreshold(250);
         }
         if (n != 0) {
             LOG_ERROR("setHomingCurrentThreshold");
