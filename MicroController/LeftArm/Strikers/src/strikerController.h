@@ -155,7 +155,7 @@ public:
         }
         checkHomingInRange(NUM_STRIKERS + NUM_PRESSERS + NUM_STRUMMER_SLIDERS + NUM_STRUMMER_PICKERS + 1, NUM_PRESSERS + NUM_STRIKERS + NUM_STRUMMER_SLIDERS + NUM_STRUMMER_PICKERS + NUM_PLUCKERS);
 
-        LOG_LOG("Homing for pluckers complete, measuring pick release. ");
+        LOG_LOG("Homing for pluckers complete, measuring travel. ");
         homePluckers();
 
         Serial.println("finished initializing and homing all controllers.");
@@ -527,25 +527,15 @@ private:
     static constexpr int MOVE_ARRIVED_TICKS = 20;
     static constexpr unsigned long MOVE_TIMEOUT_MS = 5000;
 
-    // Plucker release calibration, open string only. A sharp current drop marks each
-    // side of the string. Playback stretches the host's down/up targets onto those
-    // two ticks, the way a presser's measured rest becomes encoder 0.
-    // Thresholds are from the full-range SWEEP log: real plucks drop 270-530 mA and
-    // fall to under ~65% of the prior sample; mid-stroke noise dips do not.
-    // A string that misses either side, lands more than pick_homing_max_deviation_mm
-    // from the tune.py stroke, or has homing disabled keeps the host targets unchanged.
-    int32_t m_pluckNear[NUM_PLUCKERS] = {};
-    int32_t m_pluckFar[NUM_PLUCKERS] = {};
-    bool m_pluckMapped[NUM_PLUCKERS] = {};
-    static constexpr float PLUCK_CAL_BACKOFF_MM = 0.2f;
-    static constexpr float PLUCK_CAL_MARGIN_MM = 0.3f;
-    static constexpr uint32_t PLUCK_CAL_SPEED = 2; // rpm
-    static constexpr int PLUCK_DROP_STRONG_MA = 200;
-    static constexpr int PLUCK_LOADED_STRONG_MA = 400;
-    static constexpr int PLUCK_REMAIN_STRONG_PCT = 65;
-    static constexpr int PLUCK_DROP_MILD_MA = 150;
-    static constexpr int PLUCK_LOADED_MILD_MA = 200;
-    static constexpr int PLUCK_REMAIN_MILD_PCT = 40;
+    // Plucker travel, measured once at boot. Encoder 0 is the hard stop from
+    // startHome. m_pluckRange is the opposite stop, in ticks. 0 means that
+    // plucker never reached it.
+    int32_t m_pluckRange[NUM_PLUCKERS] = {};
+    static constexpr uint32_t PLUCK_RANGE_SPEED = 60; // rpm
+    static constexpr int PLUCK_RANGE_TURNS = 3;
+    static constexpr int PLUCK_RANGE_STALL_TICKS = 8;
+    static constexpr unsigned long PLUCK_RANGE_STALL_MS = 250;
+    static constexpr unsigned long PLUCK_RANGE_TIMEOUT_MS = 8000;
 
     // True after a press was accepted from home. Cleared on a lift, so the next
     // press waits until the cam is home again.
@@ -777,11 +767,7 @@ private:
                         pInstance->drivePresser(i, point[i - 1]);
                     }
                     else{
-                        int32_t target = point[i - 1];
-                        if (i >= pInstance->pluckerNode(0) && i < pInstance->pluckerNode(0) + NUM_PLUCKERS) {
-                            target = pInstance->playbackPluckTicks(i, target);
-                        }
-                        pInstance->m_striker[i].rotate(target);
+                        pInstance->m_striker[i].rotate(point[i - 1]);
                     }
                 }
         }
@@ -1016,225 +1002,111 @@ private:
         return NUM_STRIKERS + NUM_PRESSERS + NUM_STRUMMER_SLIDERS + NUM_STRUMMER_PICKERS + 1 + index;
     }
 
-    // Host commands live in the tune.py down/up frame. A mapped plucker plays on the
-    // releases measured this boot: nominal down lands on the near release, nominal up
-    // on the far one, and the stroke in between is scaled to match.
-    int32_t playbackPluckTicks(int node, int32_t commanded) const {
-        int k = node - pluckerNode(0);
-        if (k < 0 || k >= NUM_PLUCKERS || !m_pluckMapped[k]) return commanded;
-        float scale = (float)m_striker[node].encoderResolution() / mm_to_enc_conversion_factor;
-        float nomDown = start_state_PICK_DOWN[k] * scale;
-        float nomUp = start_state_PICK[k] * scale;
-        float span = nomUp - nomDown;
-        if (span > -1.f && span < 1.f) return commanded;
-        float t = ((float)commanded - nomDown) / span;
-        float mapped = (float)m_pluckNear[k] + t * ((float)m_pluckFar[k] - (float)m_pluckNear[k]);
-        return (int32_t)(mapped + (mapped >= 0.f ? 0.5f : -0.5f));
+    void holdPressers(int16_t torque) {
+        for (int k = 0; k < NUM_PRESSERS; ++k) m_striker[NUM_STRIKERS + 1 + k].holdTorque(torque);
     }
 
-    int32_t pickerTicks(int node, float mm) const {
-        int32_t ticks = (int32_t)(mm * m_striker[node].encoderResolution() / mm_to_enc_conversion_factor + 0.5f);
-        return ticks < 1 ? 1 : ticks;
+    // Direction away from the hard stop startHome calls encoder 0.
+    // startHome current-thresholds negative on nodes 14, 16, and 17, and
+    // positive on the other pluckers.
+    static int pluckerRangeSign(int node) {
+        if (node == 14 || node == 16 || node == 17) return 1;
+        return -1;
     }
 
-    // True when |I| falls sharply between cadence samples: either a strong unload
-    // (high load, >=200 mA drop to <=65%) or a mild one (weaker back-stroke plucks).
-    static bool isPluckRelease(int prevMag, int mag) {
-        int drop = prevMag - mag;
-        if (prevMag >= PLUCK_LOADED_STRONG_MA
-            && drop >= PLUCK_DROP_STRONG_MA
-            && mag <= prevMag * PLUCK_REMAIN_STRONG_PCT / 100) {
-            return true;
-        }
-        if (prevMag >= PLUCK_LOADED_MILD_MA
-            && drop >= PLUCK_DROP_MILD_MA
-            && mag <= prevMag * PLUCK_REMAIN_MILD_PCT / 100) {
-            return true;
-        }
-        return false;
-    }
-
-    // Sweeps every plucker until the pick releases (or travel ends). Travel is each
-    // plucker's tuned up stroke plus 25%, floor a quarter turn. Current is sampled
-    // every travel/16 ticks — the same spacing as the debug SWEEP log the thresholds
-    // were fit to — so dense loop timing cannot turn a cliff into a ramp.
-    // On release, nudges past by PLUCK_CAL_MARGIN_MM and stops that motor.
-    // release[k] is absolute ticks from hard-stop home; 0 means no release found.
-    bool measureSweep(const int* sign, bool outward, int32_t* release) {
+    // One sweep from encoder 0 to the opposite hard stop. The tick where the
+    // picker stops is its travel. Then every picker returns to 0. Finding the
+    // string inside that travel is left to the host.
+    void homePluckers() {
         const int n = NUM_PLUCKERS;
-        int32_t pos[NUM_PLUCKERS];
-        int32_t origin[NUM_PLUCKERS];
         int32_t target[NUM_PLUCKERS];
-        int32_t lastSamplePos[NUM_PLUCKERS];
-        int step[NUM_PLUCKERS];
-        int blank[NUM_PLUCKERS];
-        int margin[NUM_PLUCKERS];
-        int prevMag[NUM_PLUCKERS];
-        int peakMag[NUM_PLUCKERS] = {};
-        bool havePrev[NUM_PLUCKERS] = {};
+        int32_t last[NUM_PLUCKERS] = {};
+        unsigned long stillSince[NUM_PLUCKERS];
         bool done[NUM_PLUCKERS] = {};
+        int minTravel[NUM_PLUCKERS];
         int remaining = n;
+        unsigned long startMs = millis();
 
         for (int k = 0; k < n; ++k) {
             int node = pluckerNode(k);
             int res = m_striker[node].encoderResolution();
-            if (!m_striker[node].readPosition(pos[k])) {
-                LOG_ERROR("Plucker %i position read failed", node);
-                return false;
-            }
-            origin[k] = pos[k];
-            lastSamplePos[k] = pos[k];
-            prevMag[k] = 0;
-            release[k] = 0;
-            blank[k] = res / 8;
-            margin[k] = pickerTicks(node, PLUCK_CAL_MARGIN_MM);
-            int32_t tuned = (int32_t)(fabs(start_state_PICK[k]) * res / mm_to_enc_conversion_factor);
-            int32_t travel = tuned + tuned / 4;
-            if (travel < res / 4) travel = res / 4;
-            step[k] = travel / 16;
-            if (step[k] < 1) step[k] = 1;
-            target[k] = outward ? pos[k] + sign[k] * travel : 0;
-            if (m_striker[node].startMove(target[k], PLUCK_CAL_SPEED) != kNoError) {
-                LOG_ERROR("Plucker %i could not start its sweep", node);
+            m_pluckRange[k] = 0;
+            minTravel[k] = res / 4;
+            if (minTravel[k] < 1) minTravel[k] = 1;
+            target[k] = pluckerRangeSign(node) * PLUCK_RANGE_TURNS * res;
+            m_striker[node].readPosition(last[k]);
+            stillSince[k] = startMs;
+            if (m_striker[node].startMove(target[k], PLUCK_RANGE_SPEED) != kNoError) {
+                LOG_ERROR("Plucker %i could not start its range sweep", node);
                 done[k] = true;
                 --remaining;
             }
         }
 
-        while (remaining > 0) {
+        while (remaining > 0 && millis() - startMs < PLUCK_RANGE_TIMEOUT_MS) {
+            unsigned long now = millis();
             for (int k = 0; k < n; ++k) {
                 if (done[k]) continue;
                 int node = pluckerNode(k);
-                if (!m_striker[node].readPosition(pos[k])) continue;
-
-                bool arrived = outward
-                    ? abs(pos[k] - target[k]) <= step[k]
-                    : abs(pos[k]) <= step[k];
-                if (arrived) {
-                    LOG_ERROR("Plucker %i never released %s (peak %i mA)",
-                              node, outward ? "out" : "back", peakMag[k]);
+                _WORD stat = 0;
+                if (m_striker[node].readStatusWord(stat) && (stat & 0x08)) {
+                    LOG_ERROR("Plucker %i faulted during its range sweep", node);
                     done[k] = true;
                     --remaining;
                     continue;
                 }
-
-                if (abs(pos[k] - lastSamplePos[k]) < step[k]) continue;
-
-                int current = 0;
-                if (!m_striker[node].readCurrent(current)) continue;
-                int mag = abs(current);
-                lastSamplePos[k] = pos[k];
-
-                if (abs(pos[k] - origin[k]) < blank[k]) {
-                    havePrev[k] = true;
-                    prevMag[k] = mag;
+                int32_t pos = 0;
+                if (!m_striker[node].readPosition(pos)) continue;
+                if (abs(pos - last[k]) > PLUCK_RANGE_STALL_TICKS) {
+                    last[k] = pos;
+                    stillSince[k] = now;
                     continue;
                 }
+                if (now - stillSince[k] < PLUCK_RANGE_STALL_MS) continue;
 
-                if (mag > peakMag[k]) peakMag[k] = mag;
-
-                if (havePrev[k] && isPluckRelease(prevMag[k], mag)) {
-                    release[k] = pos[k];
-                    m_striker[node].nudge(pos[k] + sign[k] * margin[k]);
-                    done[k] = true;
-                    --remaining;
+                bool atCap = abs(pos - target[k]) <= MOVE_ARRIVED_TICKS
+                    && m_striker[node].targetReached();
+                if (abs(pos) < minTravel[k]) {
+                    if (atCap) {
+                        LOG_ERROR("Plucker %i did not leave its hard stop", node);
+                        done[k] = true;
+                        --remaining;
+                    }
                     continue;
                 }
-
-                havePrev[k] = true;
-                prevMag[k] = mag;
+                if (atCap) {
+                    LOG_ERROR("Plucker %i reached %i turns without a hard stop", node, PLUCK_RANGE_TURNS);
+                }
+                m_pluckRange[k] = pos;
+                m_striker[node].nudge(pos);
+                done[k] = true;
+                --remaining;
             }
-            delay(2);
+            delay(10);
         }
 
         for (int k = 0; k < n; ++k) {
-            if (release[k] == 0) return false;
+            if (done[k]) continue;
+            LOG_ERROR("Plucker %i range sweep timed out", pluckerNode(k));
+            if (abs(last[k]) >= minTravel[k]) m_pluckRange[k] = last[k];
         }
-        return true;
-    }
 
-    bool movePluckersTo(const int32_t* targets, bool holdPress = false) {
-        return moveAndWait(pluckerNode(0), targets, NUM_PLUCKERS, PLUCK_CAL_SPEED, holdPress);
-    }
+        int32_t home[NUM_PLUCKERS] = {};
+        moveAndWait(pluckerNode(0), home, n, PLUCK_RANGE_SPEED);
 
-    void holdPressers(int16_t torque) {
-        for (int k = 0; k < NUM_PRESSERS; ++k) m_striker[NUM_STRIKERS + 1 + k].holdTorque(torque);
-    }
-
-    // Measures both open-string releases and, where both sides are found close to
-    // the tune.py stroke, makes playback use them. Otherwise that plucker keeps the
-    // tune.py stroke.
-    void homePluckers() {
-        const int n = NUM_PLUCKERS;
-        int sign[NUM_PLUCKERS];
-        int32_t home[NUM_PLUCKERS];
-        int32_t backoff[NUM_PLUCKERS];
-        int32_t farTick[NUM_PLUCKERS] = {};
-        int32_t nearTick[NUM_PLUCKERS] = {};
-
+        Serial.println("Plucker travel (encoder 0 at the homing stop, opposite stop):");
         for (int k = 0; k < n; ++k) {
-            sign[k] = start_state_PICK[k] >= 0.f ? 1 : -1;
-            home[k] = 0;
-            m_pluckMapped[k] = false;
             int node = pluckerNode(k);
-            backoff[k] = sign[k] * pickerTicks(node, PLUCK_CAL_BACKOFF_MM);
+            int res = m_striker[node].encoderResolution();
+            float mm = res > 0 ? m_pluckRange[k] * mm_to_enc_conversion_factor / (float) res : 0.f;
+            Serial.print("  node ");
+            Serial.print(node);
+            Serial.print(": ");
+            Serial.print((int) m_pluckRange[k]);
+            Serial.print(" ticks, ");
+            Serial.print(mm, 2);
+            Serial.println(" mm");
         }
-
-        movePluckersTo(backoff);
-        measureSweep(sign, true, farTick);
-        for (int k = 0; k < n; ++k) sign[k] = -sign[k];
-        measureSweep(sign, false, nearTick);
-        for (int k = 0; k < n; ++k) sign[k] = -sign[k];
-        movePluckersTo(home);
-
-        bool found[NUM_PLUCKERS] = {};
-        for (int k = 0; k < n; ++k) {
-            found[k] = nearTick[k] != 0 && farTick[k] != 0;
-            if (!found[k]) continue;
-            float scale = mm_to_enc_conversion_factor / (float)m_striker[pluckerNode(k)].encoderResolution();
-            bool tooFar = fabs(nearTick[k] * scale - start_state_PICK_DOWN[k]) > pick_homing_max_deviation_mm
-                       || fabs(farTick[k] * scale - start_state_PICK[k]) > pick_homing_max_deviation_mm;
-            if (tooFar || !pick_homing_enabled[k]) continue;
-            m_pluckNear[k] = nearTick[k];
-            m_pluckFar[k] = farTick[k];
-            m_pluckMapped[k] = true;
-        }
-
-        // Logical string order, so this block pastes into PICKER_MOTOR_INFO.
-        // B and high e are swapped on the CAN bus; the table below undoes that.
-        // A string not using its measurement keeps its tune.py millimetres; the
-        // trailing comment says why and, if it was measured, gives the measurement.
-        const int physicalForLogical[NUM_PLUCKERS] = {0, 1, 2, 3, 5, 4};
-        const char* name[NUM_PLUCKERS] = {"E", "A", "D", "G", "B", "E"};
-        Serial.println("PICKER_MOTOR_INFO = {");
-        for (int logical = 0; logical < n; ++logical) {
-            int k = physicalForLogical[logical];
-            int node = pluckerNode(k);
-            float scale = mm_to_enc_conversion_factor / (float)m_striker[node].encoderResolution();
-            float down = m_pluckMapped[k] ? m_pluckNear[k] * scale : start_state_PICK_DOWN[k];
-            float up = m_pluckMapped[k] ? m_pluckFar[k] * scale : start_state_PICK[k];
-            Serial.print("    ");
-            Serial.print(logical);
-            Serial.print(": {'down_pluck_mm': ");
-            Serial.print(down, 2);
-            Serial.print(", 'up_pluck_mm': ");
-            Serial.print(up, 2);
-            Serial.print(", 'resolution': ");
-            Serial.print(m_striker[node].encoderResolution());
-            Serial.print("}, # ");
-            Serial.print(name[logical]);
-            if (!found[k]) {
-                Serial.print(" unchanged, release not found");
-            } else if (!m_pluckMapped[k]) {
-                Serial.print(!pick_homing_enabled[k] ? " homing disabled" : " REJECTED, too far from tune.py");
-                Serial.print(", measured ");
-                Serial.print(nearTick[k] * scale, 2);
-                Serial.print(" / ");
-                Serial.print(farTick[k] * scale, 2);
-            }
-            Serial.println();
-        }
-        Serial.println("}");
     }
     // static void clearFaultTimerIRQHandler() {
     //     for (int i = 1; i < NUM_STRIKERS + 1; ++i) {

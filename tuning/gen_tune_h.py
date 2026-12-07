@@ -63,9 +63,6 @@ def render_tune_h(tune_py_path: Path | str = DEFAULT_TUNE_PY) -> str:
     # Map header names -> (python var name, c type, is_array)
     mapping = {
         "start_state_PICK": ("START_STATE_PICK", "float", True),
-        "start_state_PICK_DOWN": ("START_STATE_PICK_DOWN", "float", True),
-        "pick_homing_enabled": ("PICK_HOMING_ENABLED", "int", True),
-        "pick_homing_max_deviation_mm": ("PICKER_HOMING_MAX_DEVIATION_MM", "float", False),
         "motor_id_PICK": ("MOTOR_ID_PICK", "int", True),
         "home_offset_SLIDE": ("HOME_OFFSET_SLIDE", "int", False),
         "home_offset_PRESS": ("HOME_OFFSET_PRESS", "int", False),

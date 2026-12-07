@@ -129,15 +129,9 @@ PICKER_MOTOR_INFO = {
     5: {'down_pluck_mm': 1.1, 'up_pluck_mm': 4, 'resolution': 2048} # E
 }
 
-# Plucker homing (runs at boot in firmware).
-# Each plucker sweeps slowly across its open string, and the two points where the pick
-# releases replace down_pluck_mm / up_pluck_mm for that boot.
-# A string whose measured down or up point is more than PICKER_HOMING_MAX_DEVIATION_MM
-# from the values above ignores the measurement and plays the values above.
-PICKER_HOMING_MAX_DEVIATION_MM = 1.0
-
-# Per string, same order as PICKER_MOTOR_INFO. False always plays the values above.
-PICKER_HOMING_ENABLED = [True, True, True, True, True, True]
+# At boot each plucker homes to one hard stop (encoder 0), sweeps to the opposite
+# stop, and returns. Playback commands are the encoder ticks planned from the
+# millimetres above. Finding the string inside that travel is a host-side sweep.
 
 # Logical string index → RH trajectory / CAN column index.
 # After reassembly, B (4) and high-e (5) keep correct mounts but swapped node IDs
@@ -203,19 +197,10 @@ CHORD_LIBRARY_FILE = str(_REPO_ROOT / "control" / "Alternate_Chords.csv")
 # tune.h can be generated programmatically.
 
 # Nominal picker endpoints, in mm. Physical CAN order; B↔e remapped like initial_point.
-# The host plans strokes between these. At boot the firmware measures the open-string
-# releases and stretches this segment onto them, so play follows that measurement
-# without rewriting these values.
+# The host plans strokes between these, and the board plays those encoder ticks.
+# start() also moves each plucker from encoder 0 to the up value after homing.
 START_STATE_PICK = [
     PICKER_MOTOR_INFO[PICKER_LOGICAL_TO_PHYSICAL[i]]['up_pluck_mm']
-    for i in range(6)
-]
-START_STATE_PICK_DOWN = [
-    PICKER_MOTOR_INFO[PICKER_LOGICAL_TO_PHYSICAL[i]]['down_pluck_mm']
-    for i in range(6)
-]
-PICK_HOMING_ENABLED = [
-    PICKER_HOMING_ENABLED[PICKER_LOGICAL_TO_PHYSICAL[i]]
     for i in range(6)
 ]
 
